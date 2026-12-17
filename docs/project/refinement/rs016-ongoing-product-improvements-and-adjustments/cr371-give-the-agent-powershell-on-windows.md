@@ -34,6 +34,8 @@ The choice is one product for every Windows machine, not PowerShell only where G
 
 macOS and Linux do not change. Compaction, titles and the helper runs, which call no tools, do not change.
 
+**Amended 2026-12-17**, by the measurement this section asked for (see "Measured Where Git Bash Works" below): where Git Bash is where Pi looks for it first, the turn passes `--tools +bash,+powershell`. The agent keeps bash and gains PowerShell. Where it is not, the turn is as decided above.
+
 ## Consequences
 
 - Git for Windows stops being a requirement. The README and the Windows guides that name it, if any, say so.
@@ -56,7 +58,7 @@ In a Windows machine with neither Git for Windows nor WSL, a new Journey's Start
 
 ## Falsifier
 
-A Windows turn still declares `bash`; or a turn on a machine without Git or WSL fails to run `mirror`; or the agent's commands run outside the Journey's folder; or a macOS or Linux turn gains or loses a tool. Any of these reopens this CR.
+A Windows turn on a machine without Git Bash still declares `bash`; or a turn on a machine with Git Bash lacks `bash` or `powershell`; or a turn on a machine without Git or WSL fails to run `mirror`; or the agent's commands run outside the Journey's folder; or a macOS or Linux turn gains or loses a tool. Any of these reopens this CR.
 
 ## Decisions (2026-12-16)
 
@@ -80,6 +82,43 @@ On a Windows virtual machine (Windows PowerShell 5.1, build 26100, x64) with no 
 - "Set up this Journey again…" wrote the briefing through `mirror identity set journey … --file` and read it back, created the five records, and converted the icon with headless Edge (1024×1024, 32-bit, transparent corners, as the agent reported; the folder was to be listed by the Navigator).
 
 Not run: a Conversation created before the change (the case of the user whose report started this CR), the Claude provider, PowerShell 7, a machine with Git for Windows. Shipped in alpha.42 on the Navigator's word, who asked the reporting user to test the Conversation created before the change; the CR closes on that result.
+
+## Measured Where Git Bash Works (2026-12-17)
+
+On a Windows 11 machine with Git for Windows 2.54, Windows PowerShell 5.1 and no PowerShell 7, in daily use with the Nautilus across some fourteen Journeys. Measured by a contributor, on one machine.
+
+**What the agents run there.** Ten days of that machine's sessions hold 11,208 calls of the `bash` tool. Classified by pattern, 93% are written in a way Windows PowerShell 5.1 does not run as bash does: Unix text tools in a pipe (`grep`, `head`, `cut`, `sed`: 62%), POSIX drive paths (`/c/…`: 58%), `VAR=value` and `export` (40%), `&&` and `||` (29%), heredocs (12%), a `.sh` script or bash itself (6%). The classification is by regular expression and counts a call once however many patterns it has; it says how the work is written, not how often a turn would fail.
+
+**The same commands in each shell.** Thirty commands of those patterns, each started the way Pi starts its shell tool (same arguments, the UTF-8 output prefix, a turn's own `PATH`), in a folder with UTF-8 text in Portuguese:
+
+| Shell | Did what bash does | Failed aloud | Exit 0, wrong result |
+|---|---:|---:|---:|
+| Git Bash | 30 | 0 | 0 |
+| Windows PowerShell 5.1 | 2 | 24 | 4 |
+| PowerShell 7.7.1 (portable, not through the app) | 7 | 20 | 3 |
+
+The four that are wrong without an error in 5.1 are the ones that matter: `cat` of a UTF-8 file without a byte order mark shows mojibake; `>>` appends UTF-16LE into a UTF-8 file; `>` writes UTF-16LE with a byte order mark, which the next program reads as garbage; and `./script.sh` is handed to the `.sh` file association (Git for Windows registers Git Bash), which opens another window and returns nothing. PowerShell's own file commands have the same defaults: of `Get-Content`, `Add-Content`, `Set-Content`, `Out-File`, a `-replace` round trip and `Select-String` on that text, five were wrong in 5.1; the five that ran in 7 were right.
+
+**An agent doing a small job.** In the dev app, one run each, a new Conversation: run the folder's `.sh` check, run the tests through the `grep` pipe its `AGENTS.md` names, append an accented line to a note, commit with a two-paragraph message.
+
+| Build | claude-haiku-5-5 | gpt-6.3-astra |
+|---|---|---|
+| alpha.42 | 10 shell calls, 3 failed, 134 s | 7 calls, 0 failed, 79 s |
+| alpha.42 with this amendment | 6 calls, 0 failed, 27 s | 4 calls, 0 failed, 44 s |
+
+All four ended with the right result. Under alpha.42 both models reached for Git Bash from inside PowerShell on their own, by its full path, to run the script.
+
+**Conversations that already existed.** A Conversation created before alpha.42 ran its next turn under alpha.42 with `powershell` and without `bash`: its session recorded `powershell` added and `bash` removed, and the turn worked. That is the case this CR was waiting on, on a machine with Git for Windows and with the app's Anthropic sign-in. Pi keeps inactive a tool a session once removed (`_restoreToolsFromTranscript`: "Removed tools stay inactive"), so the amendment names `+bash`: a Conversation that had run under alpha.42 recorded `bash` added again on its first turn with it.
+
+**Start-up of one call**, median of twelve: Git Bash 354 ms, Windows PowerShell 945 ms.
+
+Not run: this amendment on a machine without Git for Windows (the flags there are the ones alpha.42 ran with, by test), PowerShell 7 through the app, macOS and Linux (their flags are unchanged, by test).
+
+## Built for the Amendment (2026-12-17)
+
+- `windows_shell_tool_flags(windows, git_bash)` returns `--tools +bash,+powershell` when Git Bash is installed and `--tools -bash,+powershell` when it is not; nothing off Windows.
+- `git_bash_candidates` names the two places Pi 1.4.0 looks before `PATH` (`Git\bin\bash.exe` under both Program Files). The WSL launcher in `System32`, which `PATH` would find, is not among them, so the machine of the report that started this CR keeps PowerShell alone.
+- Tests first: a Windows turn without Git Bash is as before; one with it keeps bash and gains PowerShell; macOS and Linux get nothing either way; the candidates are those two.
 
 ## Not Done
 

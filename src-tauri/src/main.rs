@@ -8874,12 +8874,38 @@ fn mediated_turn_flags(global_extensions: &[PathBuf], mcp_builtins: &[String]) -
 /// `+name`/`-name` form keeps the person's other tools and applies on top of the tools Pi restores
 /// from a resumed session's transcript, so existing Conversations change too. Other systems keep
 /// their tools.
-fn windows_shell_tool_flags(windows: bool) -> Vec<String> {
-    if windows {
-        vec!["--tools".to_string(), "-bash,+powershell".to_string()]
-    } else {
-        Vec::new()
+///
+/// Where Git for Windows is installed, bash works and stays: the person's helper scripts, the
+/// instructions of their Journeys and the agent's own habits are written for it, and Windows
+/// PowerShell 5.1 runs almost none of that unchanged and writes text files in other encodings.
+/// PowerShell is added beside it, so the agent has the native shell too.
+fn windows_shell_tool_flags(windows: bool, git_bash: bool) -> Vec<String> {
+    if !windows {
+        return Vec::new();
     }
+    // `+bash` is named because Pi keeps inactive a tool the session once removed, which is what a
+    // turn under alpha.42 did to every Conversation it ran.
+    let tools = if git_bash { "+bash,+powershell" } else { "-bash,+powershell" };
+    vec!["--tools".to_string(), tools.to_string()]
+}
+
+/// Where Pi 1.4.0 looks for Git Bash before anything on PATH (`getShellConfig`): under both
+/// Program Files. The WSL launcher in System32, which PATH would find, is not Git Bash.
+fn git_bash_candidates(program_files: Option<PathBuf>, program_files_x86: Option<PathBuf>) -> Vec<PathBuf> {
+    [program_files, program_files_x86]
+        .into_iter()
+        .flatten()
+        .map(|root| root.join("Git").join("bin").join("bash.exe"))
+        .collect()
+}
+
+fn git_bash_installed() -> bool {
+    git_bash_candidates(
+        std::env::var_os("ProgramFiles").map(PathBuf::from),
+        std::env::var_os("ProgramFiles(x86)").map(PathBuf::from),
+    )
+    .iter()
+    .any(|candidate| candidate.is_file())
 }
 
 /// CR147: said on the surface instead of being folded into a duplicate's silence. Both
@@ -9306,7 +9332,7 @@ fn run_pi_process_unguarded(
         // checkout's `.pi/skills` and drove `uv run python -m memory`; a 0.3 home has neither, and
         // Mirror context returns through the host in phase 3.
         args.extend(mediated_turn_flags(&global_extensions, &mcp_builtins));
-        args.extend(windows_shell_tool_flags(cfg!(windows)));
+        args.extend(windows_shell_tool_flags(cfg!(windows), git_bash_installed()));
         // The usage limits a provider's answer carries reach the composer through the app's own
         // extension. A turn neither waits on it nor fails for it.
         if let Some(extension) = mirror_host_bridge::current_runtime_dir().ok().and_then(|dir| usage_limits::usage_limits_extension(&dir)) {
@@ -17895,16 +17921,40 @@ id=$(printf '%s' \"$line\" | /usr/bin/sed -E 's/^\\{{\"id\":([0-9]+).*/\\1/')\n\
     }
 
     #[test]
-    fn a_windows_turn_gives_the_agent_powershell_instead_of_bash() {
+    fn a_windows_turn_without_git_bash_gives_the_agent_powershell_instead_of_bash() {
         // CR371: Windows guarantees PowerShell, not bash. The modifier form keeps the rest of the
         // person's tools and reaches a resumed session, whose tools Pi restores from its transcript.
-        assert_eq!(windows_shell_tool_flags(true), vec!["--tools", "-bash,+powershell"]);
+        assert_eq!(windows_shell_tool_flags(true, false), vec!["--tools", "-bash,+powershell"]);
+    }
+
+    #[test]
+    fn a_windows_turn_with_git_bash_keeps_bash_and_gains_powershell() {
+        // Where Git for Windows is installed bash works, and the person's work is written for it:
+        // helper scripts, instructions, the agent's own habits. Measured on such a machine, 93% of
+        // 11,208 bash calls of ten days do not run unchanged in Windows PowerShell 5.1, and its file
+        // commands silently damage UTF-8 text. So bash stays and PowerShell is added beside it.
+        // `+bash` and not silence: Pi keeps a tool a session once removed inactive, so a
+        // Conversation that ran a turn under alpha.42 gets bash back only when it is named.
+        assert_eq!(windows_shell_tool_flags(true, true), vec!["--tools", "+bash,+powershell"]);
     }
 
     #[test]
     fn a_macos_or_linux_turn_keeps_its_tools() {
         // CR371: the falsifier says a macOS or Linux turn must neither gain nor lose a tool.
-        assert!(windows_shell_tool_flags(false).is_empty());
+        assert!(windows_shell_tool_flags(false, false).is_empty());
+        assert!(windows_shell_tool_flags(false, true).is_empty());
+    }
+
+    #[test]
+    fn git_bash_is_looked_for_where_pi_looks_for_it() {
+        // Pi 1.4.0 `getShellConfig`: Git Bash under both Program Files, before anything on PATH.
+        // The WSL launcher in System32 is not Git Bash, and is not among the candidates.
+        let candidates = git_bash_candidates(Some("C:\\Program Files".into()), Some("C:\\Program Files (x86)".into()));
+        assert_eq!(candidates, vec![
+            PathBuf::from("C:\\Program Files").join("Git").join("bin").join("bash.exe"),
+            PathBuf::from("C:\\Program Files (x86)").join("Git").join("bin").join("bash.exe"),
+        ]);
+        assert!(git_bash_candidates(None, None).is_empty());
     }
 
     #[test]
@@ -17914,7 +17964,7 @@ id=$(printf '%s' \"$line\" | /usr/bin/sed -E 's/^\\{{\"id\":([0-9]+).*/\\1/')\n\
         assert_eq!(source.matches("windows_shell_tool_flags(").count(), 2, "its declaration and the turn");
         let turn = source.split("args.extend(mediated_turn_flags(&global_extensions, &mcp_builtins));").nth(1).expect("the turn's flags");
         assert!(
-            turn.trim_start().starts_with("args.extend(windows_shell_tool_flags(cfg!(windows)));"),
+            turn.trim_start().starts_with("args.extend(windows_shell_tool_flags(cfg!(windows), git_bash_installed()));"),
             "the turn swaps the shell right after its extensions"
         );
     }
